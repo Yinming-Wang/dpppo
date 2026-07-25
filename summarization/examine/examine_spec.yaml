@@ -1,0 +1,37 @@
+# Copyright (c) Microsoft Corporation.
+# Licensed under the MIT License.
+
+$schema: https://componentsdk.azureedge.net/jsonschema/CommandComponent.json
+name: tldr_examine
+version: 0.0.2
+display_name: "tldr examine"
+type: CommandComponent
+description: tldr examine
+
+is_deterministic: true
+
+tags: {category: exp, contact: t-fanwu@microsoft.com}
+
+inputs:
+  training_data:
+    type: AnyDirectory
+    description: Training data in jsonl format
+
+code: ./
+command: >-
+  /opt/miniconda/envs/myenv/bin/python examine.py
+  --training_data {inputs.training_data}
+
+environment:
+  docker:
+    image: mcr.microsoft.com/azureml/openmpi4.1.0-ubuntu20.04:latest
+  conda:
+    conda_dependencies:
+      name: tldr_examine
+      channels:
+      - conda-forge
+      dependencies:
+      - pip=20.2
+      - python=3.7.9
+      - pip:
+        - transformers

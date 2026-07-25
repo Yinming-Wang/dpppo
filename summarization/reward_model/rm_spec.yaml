@@ -1,0 +1,99 @@
+# Copyright (c) Microsoft Corporation.
+# Licensed under the MIT License.
+
+$schema: https://componentsdk.azureedge.net/jsonschema/DistributedComponent.json
+name: tldr_nodp_rm
+version: 0.0.3
+display_name: "tldr nodp-rm"
+type: DistributedComponent
+description: tldr nodp-rm
+
+is_deterministic: true
+
+tags: {category: exp, contact: t-fanwu@microsoft.com}
+
+inputs:
+  dataset_name:
+    type: String
+    description: Choose openai or it will use dataset_dir
+
+  dataset_dir:
+    type: AnyDirectory
+    description: Data dir in jsonl format
+
+  per_device_train_batch_size:
+    type: Integer
+    default: 4
+
+  per_device_eval_batch_size:
+    type: Integer
+    default: 4
+
+  gradient_accumulation_steps:
+    type: Integer
+    default: 16
+
+  learning_rate:
+    type: Float
+    default: 1.27e-4
+    description: the learning rate
+
+  weight_decay:
+    type: Float
+    default: 0.01   
+
+  num_train_epochs:
+    type: Integer
+    default: 1
+    description: number of fine-tuning epochs
+
+outputs:
+  output_dir:
+    type: AnyDirectory
+    default: model_dir
+    description: The output directory
+
+  output_model_dir:
+    type: AnyDirectory
+    default: model_output_dir
+    description: The output directory of the complete last model
+
+code: ./
+
+launcher:
+  type: mpi
+  additional_arguments: >-
+    python -m torch.distributed.run 
+    --nproc_per_node 8 reward_summarization.py
+    --dataset_name {inputs.dataset_name}
+    --dataset_dir {inputs.dataset_dir}
+    --per_device_train_batch_size {inputs.per_device_train_batch_size}
+    --per_device_eval_batch_size {inputs.per_device_eval_batch_size}
+    --gradient_accumulation_steps {inputs.gradient_accumulation_steps}
+    --num_train_epochs {inputs.num_train_epochs}
+    --learning_rate {inputs.learning_rate}
+    --output_dir {outputs.output_dir}
+    --output_model_dir {outputs.output_model_dir}
+    --weight_decay {inputs.weight_decay}
+
+environment:
+  docker:
+    image: mcr.microsoft.com/azureml/openmpi4.1.0-ubuntu20.04:latest
+  conda:
+    conda_dependencies:
+      name: tldr_rm
+      channels:
+      - conda-forge
+      dependencies:
+      - pip=21.0.1
+      - python=3.8.11
+      - pip:
+        - transformers==4.20.1
+        - mlflow
+        - azureml-mlflow
+        - datasets>=2.0.0,<=2.6.1
+        - opacus>=1.1.3,<1.2.0
+        - prv-accountant<0.2.0
+        - torch>=1.9.1,<=1.12.1
+        - evaluate
+        - scikit-learn

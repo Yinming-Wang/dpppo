@@ -1,0 +1,129 @@
+# Copyright (c) Microsoft Corporation.
+# Licensed under the MIT License.
+
+$schema: https://componentsdk.azureedge.net/jsonschema/CommandComponent.json
+name: gpt2_sentiment_rlhf_private_no_accelerator
+version: 0.3.0
+display_name: "GPT2 sentiment RLHF private no accelerator"
+type: CommandComponent
+description: GPT2 sentiment RLHF private no accelerator
+
+is_deterministic: true
+
+tags: {category: exp, contact: t-fanwu@microsoft.com}
+
+inputs:
+  model_name:
+    type: String
+    optional: true
+    default: gpt2-large # gpt2 #lvwerra/gpt2-imdb
+    description: the model name
+
+  epoch:
+    type: Integer
+    optional: true
+    default: 20
+    description: number of fine-tuning epochs
+
+  ppo_epochs:
+    type: Integer
+    optional: true
+    default: 1
+    description: number of PPO epochs
+  
+  batch_size:
+    type: Integer
+    optional: true
+    default: 4096
+    description: size of a batch
+
+  mini_batch_size:
+    type: Integer
+    optional: true
+    default: 16
+    description: size of a mini-batch
+
+  target_epsilon:
+    type: Float
+    optional: true
+    default: null
+    description: target epsilon to reach
+
+  gradient_accumulation_steps:
+    type: Integer
+    optional: true
+    default: 16
+    description: the number of gradient accumulation steps
+
+  per_sample_max_grad_norm:
+    type: Float
+    optional: true
+    default: 1e9
+    description: Max per sample clip norm
+
+  per_sample_max_initial_grad_norm:
+    type: Float
+    optional: true
+    default: null
+    description: Max per sample clip norm (initial)
+
+  noise_multiplier:
+    type: Float
+    optional: true
+    default: 0.0
+    description: Noise multiplier for DP training
+
+  learning_rate:
+    type: Float
+    optional: true
+    default: 1.41e-5
+    description: the learning rate
+
+  lora_dim:
+    type: Integer
+    optional: true
+    default: 4
+    description: LoRA dimension; 0 means LoRA is disabled
+
+outputs:
+  output_dir:
+    type: AnyDirectory
+    description: The output directory
+
+code: ./
+command: >-
+  /opt/miniconda/envs/myenv/bin/python sentiment_priv_no_acc.py
+  [--model_name {inputs.model_name}]
+  [--batch_size {inputs.batch_size}]
+  [--mini_batch_size {inputs.mini_batch_size}]
+  [--target_epsilon {inputs.target_epsilon}]
+  [--gradient_accumulation_steps {inputs.gradient_accumulation_steps}]
+  [--per_sample_max_grad_norm {inputs.per_sample_max_grad_norm}]
+  [--per_sample_max_initial_grad_norm {inputs.per_sample_max_initial_grad_norm}]
+  [--learning_rate {inputs.learning_rate}]
+  [--noise_multiplier {inputs.noise_multiplier}]
+  [--epoch {inputs.epoch}]
+  [--ppo_epochs {inputs.ppo_epochs}]
+  [--lora_dim {inputs.lora_dim}]
+  --output_dir {outputs.output_dir}
+
+environment:
+  docker:
+    image: mcr.microsoft.com/azureml/openmpi4.1.0-ubuntu20.04:latest
+  conda:
+    conda_dependencies:
+      name: gpt2_sent_rlhf_env
+      channels:
+      - conda-forge
+      dependencies:
+      - pip=20.2
+      - python=3.7.9
+      - pip:
+        - transformers>=4.20.1
+        - trl
+        - mlflow
+        - azureml-mlflow
+        - datasets>=2.0.0,<=2.6.1
+        - opacus>=1.1.3,<1.2.0
+        - prv-accountant<0.2.0
+        - torch>=1.9.1,<=1.12.1
