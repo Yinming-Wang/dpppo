@@ -1,10 +1,6 @@
-import json
-import math
 import os
 import sys
-import tempfile
 import unittest
-from unittest.mock import patch
 
 import torch
 
@@ -14,177 +10,213 @@ if PROJECT_ROOT not in sys.path:
     sys.path.insert(0, PROJECT_ROOT)
 
 
-class DataSplitTests(unittest.TestCase):
-    def test_split_indices_are_deterministic_and_disjoint(self):
-        from dpppo.data.splits import split_indices
+class FakeTokenizer:
+    pad_token_id = 0
+    eos_token_id = 99
+    pad_token = "<pad>"
+    eos_token = "<eos>"
+    padding_side = "right"
 
-        first = split_indices(100, {"sft": 0.5, "reward": 0.2, "ppo": 0.3}, seed=7)
-        second = split_indices(100, {"sft": 0.5, "reward": 0.2, "ppo": 0.3}, seed=7)
+    def encode(self, text, add_special_tokens=False, truncation=False, max_length=None):
+        del add_special_tokens
+        ids = [ord(char) % 50 + 1 for char in text]
+        if truncation and max_length is not None:
+            ids = ids[:max_length]
+        return ids
 
-        self.assertEqual(first, second)
-        self.assertEqual(len(first["sft"]), 50)
-        self.assertEqual(len(first["reward"]), 20)
-        self.assertEqual(len(first["ppo"]), 30)
+    def decode(self, ids, skip_special_tokens=True):
+        del skip_special_tokens
+        return " ".join(str(int(item)) for item in ids)
 
-        combined = first["sft"] + first["reward"] + first["ppo"]
-        self.assertEqual(sorted(combined), list(range(100)))
-        self.assertEqual(len(combined), len(set(combined)))
 
-    def test_split_indices_reject_invalid_ratios(self):
-        from dpppo.data.splits import split_indices
+class DataTests(unittest.TestCase):
+    def test_split_imdb_texts_is_deterministic_and_disjoint(self):
+        from dpppo.data import split_imdb_texts
 
+        texts = [f"review {idx}" for idx in range(10)]
+        first = split_imdb_texts(texts, seed=7)
+        second = split_imdb_texts(texts, seed=7)
+
+        self.assertEqual(first.d1_texts, second.d1_texts)
+        self.assertEqual(first.d3_texts, second.d3_texts)
+        self.assertEqual(len(first.d1_texts), 5)
+        self.assertEqual(len(first.d3_texts), 5)
+        self.assertTrue(set(first.d1_texts).isdisjoint(first.d3_texts))
+
+    def test_make_prompt_keeps_requested_token_prefix(self):
+        from dpppo.data import make_prompt
+
+        prompt = make_prompt("abcdef", FakeTokenizer(), max_prompt_tokens=3)
+
+        self.assertEqual(prompt, "48 49 50")
+
+    def test_left_pad_prompts_returns_attention_mask(self):
+        from dpppo.data import left_pad_token_ids
+
+        input_ids, attention_mask = left_pad_token_ids([[1, 2, 3], [4]], pad_token_id=0)
+
+        self.assertEqual(input_ids.tolist(), [[1, 2, 3], [0, 0, 4]])
+        self.assertEqual(attention_mask.tolist(), [[1, 1, 1], [0, 0, 1]])
+
+
+class PrivacyTests(unittest.TestCase):
+    def test_private_ppo_requires_single_ppo_epoch(self):
+        from dpppo.privacy import validate_ppo_epochs
+
+        validate_ppo_epochs(privacy_enabled=True, ppo_epochs=1)
         with self.assertRaises(ValueError):
-            split_indices(10, {"sft": 0.6, "ppo": 0.6}, seed=0)
+            validate_ppo_epochs(privacy_enabled=True, ppo_epochs=2)
 
+    def test_compute_optimizer_steps_counts_minibatches(self):
+        from dpppo.privacy import compute_optimizer_steps
 
-class RewardLossTests(unittest.TestCase):
-    def test_preference_loss_matches_pairwise_logsigmoid_objective(self):
-        from dpppo.rewards.losses import preference_loss
-
-        chosen = torch.tensor([[2.0], [0.0]])
-        rejected = torch.tensor([[0.0], [0.0]])
-
-        loss = preference_loss(chosen, rejected)
-        expected = -torch.nn.functional.logsigmoid(
-            torch.tensor([[2.0], [0.0]])
-        ).mean()
-
-        self.assertTrue(torch.allclose(loss, expected))
-
-
-class PPOMathTests(unittest.TestCase):
-    def test_compute_kl_rewards_adds_terminal_score_to_kl_penalty(self):
-        from dpppo.trainers.ppo_math import compute_kl_rewards
-
-        scores = torch.tensor([1.0, -0.5])
-        logprobs = torch.tensor([[0.2, 0.3, 0.4], [0.1, 0.0, -0.1]])
-        ref_logprobs = torch.tensor([[0.1, 0.1, 0.1], [0.0, 0.0, 0.0]])
-        mask = torch.tensor([[1, 1, 0], [1, 1, 1]])
-
-        rewards, non_score = compute_kl_rewards(scores, logprobs, ref_logprobs, mask, kl_coef=0.2)
-
-        expected_non_score = -0.2 * (logprobs - ref_logprobs) * mask
-        expected_rewards = expected_non_score.clone()
-        expected_rewards[0, 1] += 1.0
-        expected_rewards[1, 2] += -0.5
-
-        self.assertTrue(torch.allclose(non_score, expected_non_score))
-        self.assertTrue(torch.allclose(rewards, expected_rewards))
-
-    def test_ppo_loss_returns_scalar_losses_and_stats(self):
-        from dpppo.trainers.ppo_math import ppo_loss
-
-        old_logprobs = torch.tensor([[0.0, -0.1], [-0.2, -0.3]])
-        logprobs = torch.tensor([[0.05, -0.05], [-0.25, -0.2]])
-        old_values = torch.zeros(2, 2)
-        values = torch.full((2, 2), 0.1)
-        rewards = torch.tensor([[1.0, 0.2], [0.1, -0.1]])
-        mask = torch.tensor([[1, 1], [1, 0]])
-
-        policy_loss, value_loss, stats = ppo_loss(
-            old_logprobs=old_logprobs,
-            values=old_values,
-            rewards=rewards,
-            new_logprobs=logprobs,
-            new_values=values,
-            mask=mask,
-            cliprange=0.2,
-            cliprange_value=0.2,
-            vf_coef=0.1,
+        self.assertEqual(
+            compute_optimizer_steps(dataset_size=8192, batch_size=4096, mini_batch_size=256, ppo_epochs=1),
+            32,
         )
 
-        self.assertEqual(policy_loss.ndim, 0)
-        self.assertEqual(value_loss.ndim, 0)
+    def test_manual_dp_sgd_step_clips_per_sample_gradients(self):
+        from dpppo.privacy import manual_dp_sgd_step
+
+        weight = torch.nn.Parameter(torch.tensor([1.0]))
+        optimizer = torch.optim.SGD([weight], lr=1.0)
+        losses = [(weight * 10.0).sum(), (weight * 0.5).sum()]
+
+        stats = manual_dp_sgd_step(
+            losses=losses,
+            parameters=[weight],
+            optimizer=optimizer,
+            max_grad_norm=1.0,
+            noise_multiplier=0.0,
+        )
+
+        self.assertAlmostEqual(weight.item(), 0.25, places=5)
+        self.assertEqual(stats["dp/num_examples"], 2)
+        self.assertGreater(stats["dp/grad_norm_mean"], 1.0)
+
+    def test_run_dpppo_minibatch_count_handles_partial_batches(self):
+        scripts_root = os.path.join(PROJECT_ROOT, "scripts")
+        if scripts_root not in sys.path:
+            sys.path.insert(0, scripts_root)
+        from run_dpppo import minibatch_count
+
+        self.assertEqual(minibatch_count(batch_size=33, mini_batch_size=16, ppo_epochs=1), 3)
+        self.assertEqual(minibatch_count(batch_size=32, mini_batch_size=16, ppo_epochs=1), 2)
+
+
+class PpoMathTests(unittest.TestCase):
+    def test_response_mask_marks_only_generated_tokens(self):
+        from dpppo.ppo import build_response_mask
+
+        mask = build_response_mask(sequence_length=6, query_length=3, response_length=2)
+
+        self.assertEqual(mask.tolist(), [0, 0, 1, 1, 0])
+
+    def test_kl_rewards_add_score_to_last_response_token(self):
+        from dpppo.ppo import compute_kl_rewards
+
+        logprobs = torch.tensor([[0.1, 0.2, 0.3]])
+        ref_logprobs = torch.tensor([[0.0, 0.0, 0.0]])
+        mask = torch.tensor([[0, 1, 1]])
+        scores = torch.tensor([2.0])
+
+        rewards, non_score = compute_kl_rewards(scores, logprobs, ref_logprobs, mask, kl_coef=0.5)
+
+        self.assertTrue(torch.allclose(non_score, torch.tensor([[-0.0, -0.1, -0.15]])))
+        self.assertTrue(torch.allclose(rewards, torch.tensor([[-0.0, -0.1, 1.85]])))
+
+    def test_ppo_sample_losses_returns_one_loss_per_sequence(self):
+        from dpppo.ppo import ppo_sample_losses
+
+        old_logprobs = torch.zeros(2, 3)
+        new_logprobs = torch.tensor([[0.0, 0.1, 0.0], [0.0, -0.2, 0.0]])
+        old_values = torch.zeros(2, 3)
+        new_values = torch.zeros(2, 3)
+        rewards = torch.tensor([[0.0, 1.0, 0.0], [0.0, -1.0, 0.0]])
+        mask = torch.tensor([[0, 1, 0], [0, 1, 0]])
+
+        losses, stats = ppo_sample_losses(
+            old_logprobs=old_logprobs,
+            old_values=old_values,
+            rewards=rewards,
+            new_logprobs=new_logprobs,
+            new_values=new_values,
+            mask=mask,
+        )
+
+        self.assertEqual(losses.shape, (2,))
         self.assertIn("policy/approx_kl", stats)
-        self.assertIn("value/mean", stats)
+        self.assertTrue(torch.isfinite(losses).all())
 
 
-class MonitoringTests(unittest.TestCase):
-    def test_gpu_tracker_with_no_devices_returns_empty_snapshots(self):
-        from dpppo.monitoring.gpu import GpuMemoryTracker
+class RewardTests(unittest.TestCase):
+    def test_extract_positive_score_accepts_label_variants(self):
+        from dpppo.rewards import extract_positive_score
 
-        tracker = GpuMemoryTracker(devices=[])
-        self.assertEqual(tracker.snapshot(), {})
-        self.assertEqual(tracker.peak_snapshot(), {})
+        score = extract_positive_score(
+            [
+                {"label": "LABEL_0", "score": 0.1},
+                {"label": "LABEL_2", "score": 0.9},
+            ],
+            positive_label="LABEL_2",
+        )
 
-    def test_jsonl_logger_writes_runtime_events(self):
-        from dpppo.monitoring.logger import JsonlMetricsLogger
-
-        with tempfile.TemporaryDirectory() as tmpdir:
-            path = os.path.join(tmpdir, "runtime_stats.jsonl")
-            logger = JsonlMetricsLogger(path)
-            logger.log({"stage": "sft", "step": 1, "gpu": {"cuda:0": {"allocated_mb": 12.5}}})
-            logger.close()
-
-            with open(path, "r", encoding="utf-8") as handle:
-                row = json.loads(handle.readline())
-
-        self.assertEqual(row["stage"], "sft")
-        self.assertEqual(row["step"], 1)
-        self.assertEqual(row["gpu"]["cuda:0"]["allocated_mb"], 12.5)
-
-    def test_stage_timer_uses_injected_clock(self):
-        from dpppo.monitoring.runtime import StageTimer
-
-        ticks = iter([10.0, 13.5])
-        timer = StageTimer(clock=lambda: next(ticks))
-        timer.start("ppo")
-        summary = timer.stop()
-
-        self.assertEqual(summary["stage"], "ppo")
-        self.assertTrue(math.isclose(summary["duration_seconds"], 3.5))
-
-    def test_null_monitor_does_not_create_metrics_files(self):
-        from dpppo.monitoring.callbacks import NullRunMonitor
-
-        with tempfile.TemporaryDirectory() as tmpdir:
-            monitor = NullRunMonitor()
-            monitor.start_stage("sft")
-            monitor.log_step("sft", 1, metrics={"loss": 1.0})
-            monitor.stop_stage()
-            monitor.close()
-
-            self.assertFalse(os.path.exists(os.path.join(tmpdir, "metrics")))
+        self.assertEqual(score, 0.9)
 
 
-class ConfigTests(unittest.TestCase):
-    def test_config_loader_reads_nested_yaml(self):
-        from dpppo.config import load_experiment_config
+class ModelingTests(unittest.TestCase):
+    def test_trainable_selection_keeps_full_model_trainable_without_lora(self):
+        from dpppo.modeling import set_trainable_lora_and_value_head
 
-        with tempfile.TemporaryDirectory() as tmpdir:
-            path = os.path.join(tmpdir, "config.yaml")
-            with open(path, "w", encoding="utf-8") as handle:
-                handle.write(
-                    "\n".join(
-                        [
-                            "experiment_name: smoke",
-                            "model:",
-                            "  name: sshleifer/tiny-gpt2",
-                            "privacy:",
-                            "  enabled: true",
-                            "  target_epsilon: 4.0",
-                            "training:",
-                            "  seed: 123",
-                        ]
-                    )
-                )
+        class TinyPolicy(torch.nn.Module):
+            def __init__(self):
+                super().__init__()
+                self.base_model = torch.nn.Linear(1, 1)
+                self.value_head = torch.nn.Linear(1, 1)
 
-            config = load_experiment_config(path)
+        model = TinyPolicy()
+        set_trainable_lora_and_value_head(model)
 
-        self.assertEqual(config.experiment_name, "smoke")
-        self.assertEqual(config.model.name, "sshleifer/tiny-gpt2")
-        self.assertTrue(config.privacy.enabled)
-        self.assertEqual(config.privacy.target_epsilon, 4.0)
-        self.assertEqual(config.training.seed, 123)
+        self.assertTrue(model.base_model.weight.requires_grad)
+        self.assertTrue(model.value_head.weight.requires_grad)
 
-    def test_huggingface_loader_kwargs_respect_offline_env(self):
-        from dpppo.models.loading import _from_pretrained_kwargs
+    def test_trainable_selection_freezes_base_when_lora_exists(self):
+        from dpppo.modeling import set_trainable_lora_and_value_head
 
-        with patch.dict(os.environ, {"HF_HUB_OFFLINE": "1"}, clear=False):
-            kwargs = _from_pretrained_kwargs(cache_dir="/tmp/cache")
+        class TinyPolicy(torch.nn.Module):
+            def __init__(self):
+                super().__init__()
+                self.base_model = torch.nn.Linear(1, 1)
+                self.base_model.lora_A = torch.nn.Linear(1, 1)
+                self.value_head = torch.nn.Linear(1, 1)
 
-        self.assertEqual(kwargs["cache_dir"], "/tmp/cache")
-        self.assertTrue(kwargs["local_files_only"])
+        model = TinyPolicy()
+        set_trainable_lora_and_value_head(model)
+
+        self.assertFalse(model.base_model.weight.requires_grad)
+        self.assertTrue(model.base_model.lora_A.weight.requires_grad)
+        self.assertTrue(model.value_head.weight.requires_grad)
+
+    def test_value_head_uses_base_model_dtype(self):
+        from dpppo.modeling import CausalLMWithValueHead
+
+        class TinyBase(torch.nn.Module):
+            config = type("Config", (), {"hidden_size": 2})()
+
+            def __init__(self):
+                super().__init__()
+                self.weight = torch.nn.Parameter(torch.ones(1, dtype=torch.float16))
+
+            def forward(self, input_ids=None, attention_mask=None, output_hidden_states=None, return_dict=None):
+                del attention_mask, output_hidden_states, return_dict
+                batch, length = input_ids.shape
+                hidden = torch.ones(batch, length, 2, dtype=self.weight.dtype)
+                logits = torch.ones(batch, length, 4, dtype=self.weight.dtype)
+                return type("Output", (), {"hidden_states": (hidden,), "logits": logits})()
+
+        model = CausalLMWithValueHead(TinyBase())
+
+        self.assertEqual(model.value_head.weight.dtype, torch.float16)
 
 
 if __name__ == "__main__":

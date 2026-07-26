@@ -1,106 +1,92 @@
-# DPPPO Reproduction
+# IMDb DP-PPO Baseline
 
-This directory contains a reproduction scaffold for the ICLR 2024 paper
-"Privately Aligning Language Models with Reinforcement Learning".
+This is a compact IMDb-only reproduction scaffold for the DP-PPO baseline from
+the ICLR 2024 paper "Privately Aligning Language Models with Reinforcement
+Learning".
 
-The code implements the paper's three-stage private alignment framework:
+The project is intentionally small:
 
-1. DP supervised fine-tuning with LoRA.
-2. DP reward-model training for human-preference summarization, using the
-   OpenAI summarize-from-feedback preference data as the D2 preference dataset.
-3. DP PPO, with `ppo_epochs=1` enforced whenever privacy is enabled.
+```text
+DPPPO/
+  dpppo/
+    data.py       IMDb loading, D1/D3 split, prompt/token collators
+    modeling.py   Hugging Face model loading, LoRA, value head
+    ppo.py        PPO math and the DP-PPO trainer
+    privacy.py    PPO privacy checks, manual DP-SGD, epsilon helpers
+    rewards.py    Positive-sentiment reward from a public classifier
+  scripts/
+    run_sft.py
+    run_dpppo.py
+    evaluate_imdb.py
+  tests/
+    test_core.py
+```
 
-It also includes the no-human-loop IMDb sentiment alignment setting, where a
-public sentiment classifier supplies the reward.
-
-The IMDb configs use the current Hugging Face dataset id `stanfordnlp/imdb`.
-The loader still accepts the legacy short name `imdb` and maps it to that id.
+It avoids TRL, YAML configs, summarization code, and custom monitoring layers.
+The only required runtime stack is PyTorch, Transformers, Datasets, PEFT, tqdm,
+and Opacus for privacy accounting. The trainer uses a simple manual DP-SGD step
+for PPO minibatches, so the training code is easy to inspect.
 
 ## Install
 
 From this directory:
 
 ```bash
-pip install -e .
+pip install -r requirements.txt
 ```
-
-The current parent repository already contains related `dp-transformers` code.
-This package is self-contained under `DPPPO/dpppo` and uses modern Opacus,
-Transformers, TRL, PEFT, and Datasets APIs.
 
 ## Run IMDb
 
-Private:
+Stage 1: supervised fine-tuning on the D1 half of IMDb:
 
 ```bash
-python -m dpppo.scripts.train_imdb --config configs/imdb_dp.yaml
+python scripts/run_sft.py \
+  --model_name gpt2 \
+  --save_dir outputs/imdb_sft \
+  --batch_size 4 \
+  --epochs 1
 ```
 
-Non-private baseline:
+Stage 2: DP-PPO on the disjoint D3 half:
 
 ```bash
-python -m dpppo.scripts.train_imdb --config configs/imdb_nonprivate.yaml
+python scripts/run_dpppo.py \
+  --policy_init outputs/imdb_sft \
+  --save_dir outputs/imdb_dpppo \
+  --batch_size 256 \
+  --mini_batch_size 16 \
+  --privacy_enabled \
+  --ppo_epochs 1 \
+  --target_epsilon 4 \
+  --max_grad_norm 1.0
 ```
 
-If the machine has no network access, set `HF_HUB_OFFLINE=1` or `TRANSFORMERS_OFFLINE=1` before launching, and make sure the required models are already cached locally or point `model.name` / `model.reward_model_name` at a local directory.
+For a quick smoke run, add `--max_train_samples 32 --max_steps 1` to both
+training commands and reduce `--max_new_tokens`.
 
-## Run Summarization
-
-Private:
+Evaluate positive sentiment reward on held-out IMDb prefixes:
 
 ```bash
-python -m dpppo.scripts.train_summarization --config configs/summarization_dp.yaml
+python scripts/evaluate_imdb.py \
+  --model_path outputs/imdb_dpppo \
+  --max_eval_samples 256 \
+  --jsonl_path outputs/imdb_dpppo/eval_samples.jsonl
 ```
 
-Non-private baseline:
+## Notes
 
-```bash
-python -m dpppo.scripts.train_summarization --config configs/summarization_nonprivate.yaml
-```
-
-## Runtime And GPU Statistics
-
-Every training script writes:
-
-```text
-outputs/<experiment_name>/metrics/runtime_stats.jsonl
-outputs/<experiment_name>/metrics/runtime_summary.json
-```
-
-The JSONL file records per-step loss, throughput, samples/sec, tokens/sec, and
-GPU memory. The summary file records per-stage wall-clock time and peak GPU
-memory for SFT, reward-model training, PPO, and evaluation stages that are run.
-Private PPO also logs its mini-batch DP optimizer step count, epsilon, delta,
-sample rate, and noise multiplier.
-
-GPU fields include:
-
-- `allocated_mb`
-- `reserved_mb`
-- `max_allocated_mb`
-- `max_reserved_mb`
-
-When CUDA is unavailable, the same code runs and records empty GPU snapshots.
+- The default dataset argument `imdb` is mapped to `stanfordnlp/imdb` with a
+  fallback to the legacy short name.
+- IMDb uses an external public sentiment classifier, so this path does not train
+  a reward model.
+- When privacy is enabled, `ppo_epochs` is forced to `1`, matching the DP-PPO
+  paper's privacy-accounting simplification.
+- If `--target_epsilon` is set and Opacus is installed, the script uses Opacus
+  to estimate the needed noise multiplier. Otherwise it falls back to a small
+  RDP approximation and records that result in the privacy JSON.
 
 ## Tests
-
-This environment did not have `pytest` installed, so the included tests use the
-standard library:
 
 ```bash
 python -m unittest discover -s tests -v
 ```
-
-From the repository root, use:
-
-```bash
-python -m unittest discover -s DPPPO/tests -v
-```
-
-## Notes On Exact Paper Results
-
-The configs encode the main paper choices: LoRA rank 4, disjoint D1/D3 TL;DR
-post splits, a separate D2 preference dataset, DP-SGD clipping norm 1.0, PRV
-accounting, large private batches, and DPPPO `ppo_epochs=1`. Matching the paper
-tables still requires substantial GPU time, model/data downloads from Hugging
-Face, and per-model hyperparameter tuning.

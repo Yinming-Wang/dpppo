@@ -1,4 +1,3 @@
-"""Reproduction code for DP PPO alignment experiments."""
+"""IMDb-only DP-PPO experiment code."""
 
 __version__ = "0.1.0"
-
