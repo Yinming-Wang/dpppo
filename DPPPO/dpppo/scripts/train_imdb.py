@@ -37,7 +37,12 @@ def main() -> None:
     seed_everything(config.training.seed)
 
     monitor = create_monitor(config)
-    tokenizer = load_tokenizer(config.model.name, config.model.tokenizer_name)
+    tokenizer = load_tokenizer(
+        config.model.name,
+        config.model.tokenizer_name,
+        cache_dir=config.model.cache_dir,
+        local_files_only=config.model.local_files_only,
+    )
     raw = load_imdb(split=config.data.split, dataset_name=config.data.name)
     splits = select_dataset_splits(raw, config.data.split_ratios, config.training.seed)
 
@@ -48,7 +53,14 @@ def main() -> None:
         max_length=config.data.max_length,
         text_column=config.data.text_column,
     )
-    sft_model = maybe_apply_lora(load_causal_lm(config.model.name), config)
+    sft_model = maybe_apply_lora(
+        load_causal_lm(
+            config.model.name,
+            cache_dir=config.model.cache_dir,
+            local_files_only=config.model.local_files_only,
+        ),
+        config,
+    )
     sft_steps = _num_steps(len(sft_dataset), config.training.per_device_train_batch_size, config.training.num_train_epochs)
     sft_noise = resolve_noise_multiplier(config, len(sft_dataset), sft_steps, config.training.per_device_train_batch_size)
     sft_delta = privacy_delta(config, len(sft_dataset))
@@ -77,7 +89,11 @@ def main() -> None:
     monitor.stop_stage(extra=sft_result)
 
     monitor.start_stage("ppo")
-    policy = load_value_head_model(str(sft_dir))
+    policy = load_value_head_model(
+        str(sft_dir),
+        cache_dir=config.model.cache_dir,
+        local_files_only=config.model.local_files_only,
+    )
     reference = create_reference_model(policy)
     ppo_steps = compute_ppo_optimizer_steps(
         dataset_size=len(splits["ppo"]),
@@ -126,7 +142,11 @@ def main() -> None:
         monitor=monitor,
         privacy_tracker=ppo_tracker,
     )
-    reward_fn = SentimentReward(model_name=config.model.reward_model_name or "cardiffnlp/twitter-roberta-base-sentiment")
+    reward_fn = SentimentReward(
+        model_name=config.model.reward_model_name or "cardiffnlp/twitter-roberta-base-sentiment",
+        cache_dir=config.model.cache_dir,
+        local_files_only=config.model.local_files_only,
+    )
     ppo_dataset = prepare_imdb_ppo_dataset(
         splits["ppo"],
         tokenizer=tokenizer,

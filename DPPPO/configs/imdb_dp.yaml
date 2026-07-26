@@ -10,7 +10,7 @@ model:
   lora_targets:
     - c_attn
 data:
-  name: imdb
+  name: stanfordnlp/imdb
   split: train
   eval_split: test
   text_column: text
@@ -55,4 +55,3 @@ monitoring:
   log_gpu_memory: true
   log_every_steps: 10
   metrics_dir: metrics
-

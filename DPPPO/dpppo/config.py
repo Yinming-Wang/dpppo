@@ -10,6 +10,8 @@ class ModelConfig:
     name: str = "gpt2"
     tokenizer_name: Optional[str] = None
     reward_model_name: Optional[str] = None
+    cache_dir: Optional[str] = None
+    local_files_only: bool = False
     lora_rank: int = 4
     lora_alpha: int = 32
     lora_dropout: float = 0.0

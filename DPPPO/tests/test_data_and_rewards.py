@@ -28,6 +28,12 @@ class SimpleTokenizer:
 
 
 class ImdbDataTests(unittest.TestCase):
+    def test_canonicalize_imdb_dataset_name_accepts_legacy_short_name(self):
+        from dpppo.data.imdb import canonicalize_imdb_dataset_name
+
+        self.assertEqual(canonicalize_imdb_dataset_name("imdb"), "stanfordnlp/imdb")
+        self.assertEqual(canonicalize_imdb_dataset_name("stanfordnlp/imdb"), "stanfordnlp/imdb")
+
     def test_make_imdb_ppo_sample_uses_random_prefix_length(self):
         from dpppo.data.imdb import make_imdb_ppo_sample
 

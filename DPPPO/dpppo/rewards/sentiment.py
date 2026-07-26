@@ -1,11 +1,17 @@
 from __future__ import annotations
 
+import os
 from typing import Any, Iterable, List, Mapping, Sequence
 
 import torch
 
 
 POSITIVE_LABELS = {"positive", "pos", "label_2", "5 stars", "4 stars"}
+
+
+def _env_flag(name: str) -> bool:
+    value = os.getenv(name)
+    return value is not None and value.strip().lower() in {"1", "true", "yes", "on"}
 
 
 def extract_positive_score(scores: Sequence[Mapping[str, Any]]) -> float:
@@ -27,11 +33,18 @@ class SentimentReward:
         model_name: str = "cardiffnlp/twitter-roberta-base-sentiment",
         device: int | str = -1,
         batch_size: int = 16,
+        cache_dir: str | None = None,
+        local_files_only: bool = False,
     ):
         try:
             from transformers import pipeline
         except ModuleNotFoundError as exc:
             raise RuntimeError("transformers is required for sentiment rewards.") from exc
+        model_kwargs = {}
+        if cache_dir:
+            model_kwargs["cache_dir"] = cache_dir
+        if local_files_only or _env_flag("HF_HUB_OFFLINE") or _env_flag("TRANSFORMERS_OFFLINE"):
+            model_kwargs["local_files_only"] = True
         self.pipeline = pipeline(
             "sentiment-analysis",
             model=model_name,
@@ -39,6 +52,7 @@ class SentimentReward:
             top_k=None,
             function_to_apply="none",
             batch_size=batch_size,
+            model_kwargs=model_kwargs,
         )
 
     def __call__(self, texts: Iterable[str]) -> torch.Tensor:

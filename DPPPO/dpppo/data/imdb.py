@@ -4,12 +4,21 @@ import random
 from typing import Any, Dict, Optional
 
 
+LEGACY_DATASET_NAMES = {
+    "imdb": "stanfordnlp/imdb",
+}
+
+
+def canonicalize_imdb_dataset_name(dataset_name: str) -> str:
+    return LEGACY_DATASET_NAMES.get(dataset_name, dataset_name)
+
+
 def load_imdb(split: str = "train", dataset_name: str = "imdb"):
     try:
         from datasets import load_dataset
     except ModuleNotFoundError as exc:
         raise RuntimeError("datasets is required to load IMDb.") from exc
-    return load_dataset(dataset_name, split=split)
+    return load_dataset(canonicalize_imdb_dataset_name(dataset_name), split=split)
 
 
 def make_imdb_ppo_sample(
@@ -69,4 +78,3 @@ def prepare_imdb_sft_dataset(dataset, tokenizer: Any, max_length: int = 512, tex
     return dataset.map(
         lambda sample: tokenize_imdb_for_sft(sample, tokenizer=tokenizer, max_length=max_length, text_column=text_column)
     )
-

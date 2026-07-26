@@ -4,6 +4,7 @@ import os
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 import torch
 
@@ -175,6 +176,15 @@ class ConfigTests(unittest.TestCase):
         self.assertTrue(config.privacy.enabled)
         self.assertEqual(config.privacy.target_epsilon, 4.0)
         self.assertEqual(config.training.seed, 123)
+
+    def test_huggingface_loader_kwargs_respect_offline_env(self):
+        from dpppo.models.loading import _from_pretrained_kwargs
+
+        with patch.dict(os.environ, {"HF_HUB_OFFLINE": "1"}, clear=False):
+            kwargs = _from_pretrained_kwargs(cache_dir="/tmp/cache")
+
+        self.assertEqual(kwargs["cache_dir"], "/tmp/cache")
+        self.assertTrue(kwargs["local_files_only"])
 
 
 if __name__ == "__main__":

@@ -13,6 +13,9 @@ The code implements the paper's three-stage private alignment framework:
 It also includes the no-human-loop IMDb sentiment alignment setting, where a
 public sentiment classifier supplies the reward.
 
+The IMDb configs use the current Hugging Face dataset id `stanfordnlp/imdb`.
+The loader still accepts the legacy short name `imdb` and maps it to that id.
+
 ## Install
 
 From this directory:
@@ -38,6 +41,8 @@ Non-private baseline:
 ```bash
 python -m dpppo.scripts.train_imdb --config configs/imdb_nonprivate.yaml
 ```
+
+If the machine has no network access, set `HF_HUB_OFFLINE=1` or `TRANSFORMERS_OFFLINE=1` before launching, and make sure the required models are already cached locally or point `model.name` / `model.reward_model_name` at a local directory.
 
 ## Run Summarization
 

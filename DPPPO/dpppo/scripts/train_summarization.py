@@ -44,7 +44,12 @@ def main() -> None:
     seed_everything(config.training.seed)
 
     monitor = create_monitor(config)
-    tokenizer = load_tokenizer(config.model.name, config.model.tokenizer_name)
+    tokenizer = load_tokenizer(
+        config.model.name,
+        config.model.tokenizer_name,
+        cache_dir=config.model.cache_dir,
+        local_files_only=config.model.local_files_only,
+    )
     raw = load_tldr(split=config.data.split, dataset_name=config.data.name)
     splits = select_dataset_splits(raw, config.data.split_ratios, config.training.seed)
 
@@ -58,7 +63,14 @@ def main() -> None:
             summary_column=config.data.summary_column,
         )
     )
-    sft_model = maybe_apply_lora(load_causal_lm(config.model.name), config)
+    sft_model = maybe_apply_lora(
+        load_causal_lm(
+            config.model.name,
+            cache_dir=config.model.cache_dir,
+            local_files_only=config.model.local_files_only,
+        ),
+        config,
+    )
     sft_noise = resolve_noise_multiplier(
         config,
         len(sft_dataset),
@@ -96,7 +108,15 @@ def main() -> None:
     preference_data = select_fraction(preference_data, config.data.preference_fraction, config.training.seed)
     preference_data = preference_data.map(lambda sample: format_preference_pair(sample, separator="\nTL;DR: "))
     preference_data = preference_data.map(lambda sample: tokenize_preference_pair(sample, tokenizer=tokenizer, max_length=config.data.max_length))
-    reward_model = maybe_apply_lora(load_reward_model(config.model.name), config, task_type="SEQ_CLS")
+    reward_model = maybe_apply_lora(
+        load_reward_model(
+            config.model.name,
+            cache_dir=config.model.cache_dir,
+            local_files_only=config.model.local_files_only,
+        ),
+        config,
+        task_type="SEQ_CLS",
+    )
     reward_noise = resolve_noise_multiplier(
         config,
         len(preference_data),
@@ -128,7 +148,11 @@ def main() -> None:
     monitor.stop_stage(extra=reward_result)
 
     monitor.start_stage("ppo")
-    policy = load_value_head_model(str(sft_dir))
+    policy = load_value_head_model(
+        str(sft_dir),
+        cache_dir=config.model.cache_dir,
+        local_files_only=config.model.local_files_only,
+    )
     reference = create_reference_model(policy)
     scorer = RewardModelScorer(reward_model, tokenizer)
     ppo_steps = compute_ppo_optimizer_steps(
