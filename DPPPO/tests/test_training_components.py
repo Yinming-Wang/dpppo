@@ -2,6 +2,7 @@ import os
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 import torch
 from torch.utils.data import Dataset
@@ -90,6 +91,29 @@ class PrivacyTests(unittest.TestCase):
 
         self.assertEqual(report.steps, 1)
         self.assertIsNotNone(report.epsilon)
+
+    def test_resolve_noise_multiplier_estimates_when_not_configured(self):
+        from dpppo.config import ExperimentConfig
+        from dpppo.scripts.common import resolve_noise_multiplier
+
+        config = ExperimentConfig()
+        config.privacy.enabled = True
+        config.privacy.noise_multiplier = None
+        config.privacy.target_epsilon = 4.0
+        config.privacy.accountant = "rdp"
+        config.training.gradient_accumulation_steps = 2
+
+        with patch("dpppo.scripts.common.estimate_noise_multiplier", return_value=1.25) as estimate:
+            noise = resolve_noise_multiplier(config, dataset_size=100, steps=5, batch_size=10)
+
+        self.assertEqual(noise, 1.25)
+        estimate.assert_called_once_with(
+            target_epsilon=4.0,
+            target_delta=0.01,
+            sample_rate=0.2,
+            steps=5,
+            accountant="rdp",
+        )
 
 
 class RuntimeMonitorTests(unittest.TestCase):

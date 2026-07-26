@@ -53,6 +53,13 @@ def resolve_noise_multiplier(config: ExperimentConfig, dataset_size: int, steps:
         dataset_size=dataset_size,
         gradient_accumulation_steps=config.training.gradient_accumulation_steps,
     )
+    return estimate_noise_multiplier(
+        target_epsilon=config.privacy.target_epsilon,
+        target_delta=delta,
+        sample_rate=sample_rate,
+        steps=steps,
+        accountant=config.privacy.accountant,
+    )
 
 
 def privacy_delta(config: ExperimentConfig, dataset_size: int) -> float:
@@ -65,13 +72,6 @@ def privacy_report_extra(noise_multiplier: float, delta: float, max_grad_norm: f
         f"{prefix}delta": float(delta),
         f"{prefix}max_grad_norm": float(max_grad_norm),
     }
-    return estimate_noise_multiplier(
-        target_epsilon=config.privacy.target_epsilon,
-        target_delta=delta,
-        sample_rate=sample_rate,
-        steps=steps,
-        accountant=config.privacy.accountant,
-    )
 
 
 def save_model_and_tokenizer(model: Any, tokenizer: Any, path: Path) -> None:

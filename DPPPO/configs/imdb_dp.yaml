@@ -32,15 +32,15 @@ privacy:
 training:
   seed: 42
   output_dir: outputs
-  per_device_train_batch_size: 512
+  per_device_train_batch_size: 64
   gradient_accumulation_steps: 1
   learning_rate: 3.0e-4
   weight_decay: 0.01
   num_train_epochs: 40
   max_steps: -1
 ppo:
-  batch_size: 4096
-  mini_batch_size: 256
+  batch_size: 512
+  mini_batch_size: 64
   ppo_epochs: 1
   learning_rate: 3.0e-3
   kl_coef: 0.2
