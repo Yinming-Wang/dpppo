@@ -1,20 +1,18 @@
 # DP-PPO speed patch (2026-12-18)
 
-Drop-in replacements for the Reddit DP-PPO reproduction code (`dpppo_portable_20261217`):
-
-- `dpppo/ppo.py`
-- `dpppo/train.py`
-- `reddit/reward/modeling_reward.py`
+Drop-in replacements for the Reddit DP-PPO reproduction code (`dpppo_portable_20261217`).
+The files are under `speed_patch/` to avoid clashing with the existing `DPPPO/`
+IMDb scaffold on case-insensitive filesystems.
 
 ## How to apply on the 4090 machine
 
-After extracting the portable bundle, overlay these three files onto the matching
-relative paths, e.g.:
+After extracting the portable bundle, overlay these files onto the matching
+relative paths:
 
 ```bash
-cp dpppo/ppo.py                      /path/to/dpppo_portable_20261217/dpppo/ppo.py
-cp dpppo/train.py                    /path/to/dpppo_portable_20261217/dpppo/train.py
-cp reddit/reward/modeling_reward.py  /path/to/dpppo_portable_20261217/reddit/reward/modeling_reward.py
+cp speed_patch/dpppo/ppo.py                      /path/to/dpppo_portable_20261217/dpppo/ppo.py
+cp speed_patch/dpppo/train.py                    /path/to/dpppo_portable_20261217/dpppo/train.py
+cp speed_patch/reddit/reward/modeling_reward.py  /path/to/dpppo_portable_20261217/reddit/reward/modeling_reward.py
 ```
 
 `check_bundle.py --hashes` will report modified hashes for these three files after
