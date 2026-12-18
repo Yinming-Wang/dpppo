@@ -168,7 +168,7 @@ def load_canonical_feedback_dataset(
     """
 
     try:
-        raw = load_dataset(dataset_name, config_name)
+        raw = load_dataset(dataset_name, config_name, trust_remote_code=True)
     except RuntimeError as err:
         msg = str(err)
         if "Dataset scripts are no longer supported" in msg:

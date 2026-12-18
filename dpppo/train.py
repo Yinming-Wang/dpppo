@@ -268,11 +268,14 @@ def main():
         private_gradient.step(optimizer)
         accountant.step(noise_multiplier=multiplier, sample_rate=args.sample_rate)
         save_intermediate = args.save_every and step % args.save_every == 0 and step < args.steps
-        if step == start_step + 1 or step % 50 == 0 or step == args.steps or save_intermediate:
+        report_epsilon = (step == start_step + 1 or step % 50 == 0 or step == args.steps or save_intermediate)
+        if report_epsilon:
             epsilon = accountant.get_epsilon(delta=args.delta)
             print(f'step={step}/{args.steps} accounted ε={epsilon:.4f}', flush=True)
-            if save_intermediate:
-                save_model(args.output_dir / f'checkpoint-step-{step}', policy, tokenizer, metadata, step, epsilon)
+        else:
+            print(f'step={step}/{args.steps}', flush=True)
+        if save_intermediate:
+            save_model(args.output_dir / f'checkpoint-step-{step}', policy, tokenizer, metadata, step, epsilon)
     save_model(final_dir, policy, tokenizer, metadata, args.steps, epsilon)
     print(f'Final policy: {final_dir.resolve()}', flush=True)
 
