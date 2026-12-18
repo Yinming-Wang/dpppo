@@ -49,7 +49,22 @@ EPSILONS="8" RUN_TAG=myrun bash train_dpppo_sweep.sh small
 Checkpoints: `dpppo/checkpoints/<size>/eps<epsilon>_sweep_<tag>/` (step 500/1000/1500/final).
 Logs: `dpppo/logs/<size>/`.
 
-## 3. Evaluation
+## 3. Train + evaluate together (5 epsilons in parallel)
+
+```bash
+# after SFT/reward checkpoints exist
+RUN_TAG=pro6000 bash train_eval_dpppo_parallel.sh small
+RUN_TAG=pro6000 bash train_eval_dpppo_parallel.sh medium
+RUN_TAG=pro6000 bash train_eval_dpppo_parallel.sh large   # or stage EPSILONS="1 2" / "4 8 inf"
+```
+
+For each epsilon this runs training followed immediately by evaluation; the five
+epsilon jobs run concurrently by default (`PARALLEL=0` for sequential). Logs:
+`dpppo/logs/<size>/eps<eps>_sweep_<tag>.log` and
+`dpppo/logs/<size>/eval_eps<eps>_sweep_<tag>.log`. Results:
+`dpppo/results/<size>/eps<eps>_sweep_<tag>/step_<step>/`.
+
+## 4. Evaluation only
 
 ```bash
 cd dpppo
