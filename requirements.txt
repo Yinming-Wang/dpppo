@@ -1,0 +1,14 @@
+# Install PyTorch for your CUDA/GPU first (example for RTX 40/50/PRO 6000, CUDA 12.8+):
+#   pip install torch --index-url https://download.pytorch.org/whl/cu128
+transformers==4.46.3
+datasets==2.21.0
+peft==0.13.2
+accelerate==1.16.0
+opacus==1.6.0
+tqdm==4.70.1
+evaluate==0.4.6
+rouge-score==0.1.2
+numpy==1.26.4
+huggingface-hub==0.36.2
+safetensors==0.8.0
+tokenizers==0.20.3

@@ -1,0 +1,8 @@
+torch>=2.2.0
+transformers>=4.46.0
+datasets>=2.19.0,<3.0.0
+peft>=0.13.0
+accelerate>=1.1.0
+tqdm>=4.66.0
+evaluate>=0.4.3
+rouge_score>=0.1.2

@@ -1,0 +1,8 @@
+__pycache__/
+*.py[cod]
+*.log
+checkpoints/
+logs/
+.hf_cache/
+*.lock
+.pytest_cache/

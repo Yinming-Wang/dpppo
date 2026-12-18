@@ -1,0 +1,10 @@
+{
+  "split": "validation",
+  "seed": 42,
+  "samples": 200,
+  "sample_selection": "unique_random",
+  "max_new_tokens": 128,
+  "sample_fingerprint": "7459fff644c47529cacb43b58d8cc752f788acb81d9e5a5db85b2fc0f1fabd17",
+  "unique_prompts": 200,
+  "reward_model_path": "checkpoints/reward"
+}
