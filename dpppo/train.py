@@ -52,12 +52,14 @@ def parse_args():
     parser.add_argument('--gae-lambda', type=float, default=0.95)
     parser.add_argument('--max-prompt-tokens', type=int, default=512)
     parser.add_argument('--max-new-tokens', type=int, default=96)
+    parser.add_argument('--rollout-batch-size', type=int, default=8,
+                        help='Number of Poisson-sampled prompts generated together per batch')
     parser.add_argument('--save-every', type=int, default=500, help='0 saves the final checkpoint only')
     parser.add_argument('--seed', type=int, default=42, help='Public seed for model initialization only')
     parser.add_argument('--device', choices=('auto', 'cpu', 'cuda'), default='auto')
     args = parser.parse_args()
     if (args.steps < 1 or args.rollout_refresh_steps < 1 or args.save_every < 0
-            or args.max_prompt_tokens < 32 or args.max_new_tokens < 1):
+            or args.max_prompt_tokens < 32 or args.max_new_tokens < 1 or args.rollout_batch_size < 1):
         parser.error('Invalid step count, save interval, or token limit.')
     if math.isnan(args.target_epsilon) or args.target_epsilon <= 0:
         parser.error('--target-epsilon must be positive or inf.')
@@ -154,6 +156,65 @@ def example_loss(prompt, args, device, tokenizer, policy, rollout_policy, refere
     logprobs, values = policy.response_stats(tokens, prompt_length)
     return ppo_loss(logprobs, values, old_logprobs, advantages, returns,
                     clip_range=args.clip_range, value_coefficient=args.value_coefficient)
+
+
+def iter_example_losses(prompt_list, args, device, tokenizer, policy, rollout_policy, reference,
+                        reward_model, format_prompt, batch_size):
+    """Yield per-example PPO losses while batching generation/reward/no-grad forwards."""
+    for chunk_start in range(0, len(prompt_list), batch_size):
+        chunk_prompts = prompt_list[chunk_start:chunk_start + batch_size]
+        formatted = [format_prompt(prompt, tokenizer=tokenizer, max_length=args.max_prompt_tokens)
+                     for prompt in chunk_prompts]
+        enc = tokenizer(formatted, return_tensors='pt', padding=True, truncation=True,
+                        max_length=args.max_prompt_tokens)
+        input_ids = enc['input_ids'].to(device)
+        prompt_mask = enc['attention_mask'].to(device)
+        prompt_width = input_ids.size(1)
+        batch_size_now = input_ids.size(0)
+        with torch.no_grad():
+            torch.manual_seed(secrets.randbits(64))
+            generated = rollout_policy.language_model.generate(
+                input_ids=input_ids, attention_mask=prompt_mask,
+                max_new_tokens=args.max_new_tokens, do_sample=True,
+                temperature=1.0, top_k=0, top_p=1.0,
+                eos_token_id=tokenizer.eos_token_id, pad_token_id=tokenizer.pad_token_id,
+            )
+            response_ids = generated[:, prompt_width:]
+            response_mask = (response_ids != tokenizer.pad_token_id).long()
+            completions = [tokenizer.decode(response_ids[i], skip_special_tokens=True)
+                           for i in range(batch_size_now)]
+            reward_texts = [formatted[i] + ' ' + completions[i] for i in range(batch_size_now)]
+            reward_inputs = tokenizer(
+                reward_texts, return_tensors='pt', padding=True, truncation=True,
+                max_length=min(768, args.max_prompt_tokens + args.max_new_tokens),
+            ).to(device)
+            terminal_rewards = reward_model(reward_inputs['input_ids'],
+                                            reward_inputs['attention_mask']).float()
+            full_mask = torch.cat([prompt_mask, response_mask], dim=1)
+            old_logprobs, old_values = rollout_policy.response_stats_masked(
+                generated, prompt_width, full_mask, values=True)
+            reference_logprobs, _ = reference.response_stats_masked(
+                generated, prompt_width, full_mask, values=False)
+        for i in range(batch_size_now):
+            length = int(response_mask[i].sum().item())
+            if length <= 0:
+                continue
+            old_lp_i = old_logprobs[i, :length]
+            old_v_i = old_values[i, :length]
+            ref_lp_i = reference_logprobs[i, :length]
+            token_rewards = -args.kl_beta * (old_lp_i - ref_lp_i)
+            token_rewards = token_rewards.clone()
+            token_rewards[-1] = token_rewards[-1] + terminal_rewards[i]
+            advantages, returns = generalized_advantage(
+                token_rewards, old_v_i, gamma=args.gamma, lam=args.gae_lambda)
+            row_tokens = generated[i:i + 1]
+            row_mask = full_mask[i:i + 1]
+            logprobs, values = policy.response_stats_masked(
+                row_tokens, prompt_width, row_mask, values=True)
+            logprobs = logprobs[0, :length]
+            values = values[0, :length]
+            yield ppo_loss(logprobs, values, old_lp_i, advantages, returns,
+                           clip_range=args.clip_range, value_coefficient=args.value_coefficient)
 
 
 def save_model(directory, policy, tokenizer, metadata, step, epsilon):
@@ -261,9 +322,12 @@ def main():
             with torch.no_grad():
                 for name, parameter in parameters.items():
                     old_parameters[name].copy_(parameter)
-        for index in poisson_indices(len(prompts), args.sample_rate):
-            loss = example_loss(prompts[index].prompt, args, device, tokenizer, policy, rollout, reference,
-                                reward_model, datasets.format_prompt)
+        step_indices = list(poisson_indices(len(prompts), args.sample_rate))
+        step_prompts = [prompts[index].prompt for index in step_indices]
+        for loss in iter_example_losses(
+            step_prompts, args, device, tokenizer, policy, rollout, reference, reward_model,
+            datasets.format_prompt, args.rollout_batch_size,
+        ):
             private_gradient.add_example(loss)
         private_gradient.step(optimizer)
         accountant.step(noise_multiplier=multiplier, sample_rate=args.sample_rate)

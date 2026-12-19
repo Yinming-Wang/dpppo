@@ -154,9 +154,14 @@ train_model() {
       exit 1
     fi
   fi
+  local extra_args=()
+  if [[ -n "${ROLLOUT_BATCH_SIZE:-}" ]]; then
+    extra_args+=(--rollout-batch-size "$ROLLOUT_BATCH_SIZE")
+  fi
   run_python -u -B "$dpppo_dir/train.py" --policy-init "$sft" --reward-model-dir "$reward" \
     --device "$device" --target-epsilon "$target_epsilon" --delta 1e-5 \
-    --steps "$steps" --save-every "$save_every" --output-dir "$checkpoint_root"
+    --steps "$steps" --save-every "$save_every" --output-dir "$checkpoint_root" \
+    "${extra_args[@]}"
 }
 
 evaluate_checkpoints() {

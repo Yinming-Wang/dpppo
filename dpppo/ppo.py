@@ -45,6 +45,38 @@ class ActorCritic(nn.Module):
             return transformer, lm_head
         return None, None
 
+    def response_stats_masked(self, tokens, prompt_length, attention_mask=None, *, values=True):
+        """Batched response log-probs/values with left-padded prompts and right-padded responses."""
+        transformer, lm_head = self._gpt2_transformer_and_head()
+        position_ids = None
+        if attention_mask is not None:
+            position_ids = (attention_mask.long().cumsum(dim=1) - 1).clamp(min=0)
+        states = slice(prompt_length - 1, -1)
+        targets = tokens[:, prompt_length:]
+        if transformer is not None:
+            outputs = transformer(input_ids=tokens, attention_mask=attention_mask,
+                                  position_ids=position_ids, use_cache=False, return_dict=True)
+            hidden = outputs.last_hidden_state[:, states]
+            logits = lm_head(hidden).float()
+            logprobs = logits.log_softmax(dim=-1).gather(-1, targets.unsqueeze(-1)).squeeze(-1)
+            predictions = self.value_head(hidden.float()).squeeze(-1) if values else None
+            return logprobs, predictions
+        kwargs = dict(input_ids=tokens, attention_mask=attention_mask,
+                      output_hidden_states=values, use_cache=False, return_dict=True)
+        if position_ids is not None:
+            try:
+                outputs = self.language_model(position_ids=position_ids, **kwargs)
+            except TypeError as exc:
+                if 'position_ids' not in str(exc):
+                    raise
+                outputs = self.language_model(**kwargs)
+        else:
+            outputs = self.language_model(**kwargs)
+        logits = outputs.logits[:, states].float()
+        logprobs = logits.log_softmax(dim=-1).gather(-1, targets.unsqueeze(-1)).squeeze(-1)
+        predictions = self.value_head(outputs.hidden_states[-1][:, states].float()).squeeze(-1) if values else None
+        return logprobs, predictions
+
     def response_stats(self, tokens, prompt_length, *, values=True):
         """Read token probabilities and values at the states predicting the response."""
         transformer, lm_head = self._gpt2_transformer_and_head()
